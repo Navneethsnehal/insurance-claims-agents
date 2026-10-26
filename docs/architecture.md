@@ -47,7 +47,7 @@ The thread id is the claim id. `recursion_limit` is 40, which is enough for the 
 | `intake` | FNOL parse into `ClaimExtraction`, then policy terms from the declarations | Yes, structured JSON, with retries |
 | `coverage` | Hybrid retrieval over that policy's clauses, then a symbolic underwriting decision with verbatim quotes | No |
 | `fraud` | Gradient-boosting probability fused with SIU rules, plus ablation explanations | No |
-| `payout` | Indemnity and case reserve from basis, deductible, limit, and coverage confidence | No |
+| `payout` | Indemnity and case reserve, capped by the limit, actual cash value, and the deductible | No |
 | `human_review` | `interrupt()` with the recommended figures; resume carries approve or reject | No |
 | `memo` | Recommendation, final indemnity, and a short narrative | Yes, one paragraph |
 
@@ -77,6 +77,12 @@ Citations quote the clause text. If the clause was in the top-k hybrid results t
 Training is seeded (`42`), 4,000 rows, an 1,200-row holdout with seed `43`, fraud rate `0.18`, and 5% label noise applied after the features are drawn from the true class. The model is a gradient-boosting classifier (`n_estimators=120`, `learning_rate=0.06`, `max_depth=3`). About a quarter of legitimate claims are large, so amount alone does not dominate.
 
 The published score is `max(model_score, rule_score)`. Rules cover early high-value losses, delayed reporting, inconsistent statements, a prior SIU referral, a high-value loss with no police report, a low-damage file with an attorney, and a repeating provider. Explanations are one-at-a-time ablations against the training-median vector. See [ADR 0004](adr/0004-fraud-fusion-and-ablation.md).
+
+## Payout
+
+Indemnity is settled in cents, half-up. It is the lesser of the covered basis, the policy limit, and any stated non-negative vehicle actual cash value, minus the deductible, and never below zero. A loss above the limit pays limit minus deductible, not the full limit. A repair estimate above actual cash value pays the cash value minus the deductible. A negative deductible, limit, or basis is treated as zero so a bad amount cannot increase the payment. Liability and homeowners losses are not actual-cash-value settlements.
+
+The reserve equals indemnity when coverage confidence is at least 0.8. Below that the reserve is loaded by 15 percent, then capped at the most the policy can pay.
 
 ## Human review
 
