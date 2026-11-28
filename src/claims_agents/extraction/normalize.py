@@ -9,7 +9,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from claims_agents.extraction.parser import canonical_fact_tag, canonical_loss_type
 from claims_agents.fraud.features import FEATURE_NAMES, assemble_features
+from claims_agents.money import cents
 from claims_agents.retrieval.corpus import Corpus, Policy
 from claims_agents.schemas import ClaimExtraction
 
@@ -45,27 +47,31 @@ def normalize_claim(
     ``claim_id`` and ``policy_id`` are the system of record, not the document.
     """
     policy = corpus.require(policy_id)
-    deductible = policy_deductible(policy, extraction.loss_type)
-    limit = policy_limit(policy)
+    loss_type = canonical_loss_type(extraction.loss_type) or extraction.loss_type.strip().lower()
+    deductible = cents(policy_deductible(policy, loss_type))
+    limit = cents(policy_limit(policy))
+    estimated = cents(extraction.estimated_damage)
+    vehicle_acv = None if extraction.vehicle_acv is None else cents(extraction.vehicle_acv)
+    stated = None if extraction.stated_deductible is None else cents(extraction.stated_deductible)
     confidence = extraction.extraction_confidence
     notes: list[str] = []
     mismatch = extraction.policy_id != policy_id
     if mismatch:
         notes.append("policy_id_mismatch")
         confidence = min(confidence, 0.5)
-    if (
-        extraction.stated_deductible is not None
-        and abs(extraction.stated_deductible - deductible) > 0.01
-    ):
+    if stated is not None and abs(stated - deductible) > 0.01:
         notes.append("deductible_conflict")
         confidence = min(confidence, 0.5)
 
     loss = date.fromisoformat(extraction.date_of_loss)
     reported = date.fromisoformat(extraction.date_reported)
+    if reported < loss:
+        notes.append("reported_before_loss")
+        confidence = min(confidence, 0.5)
     days_to_report = max(0, (reported - loss).days)
     features = assemble_features(
-        estimated_damage=extraction.estimated_damage,
-        vehicle_acv=extraction.vehicle_acv,
+        estimated_damage=estimated,
+        vehicle_acv=vehicle_acv,
         police_report=extraction.police_report,
         days_to_report=days_to_report,
         supplied=extraction.fraud_features.model_dump(),
@@ -82,20 +88,22 @@ def normalize_claim(
         "policy_mismatch": mismatch,
         "product": policy.product,
         "claimant_name": extraction.claimant_name,
-        "loss_type": extraction.loss_type,
+        "loss_type": loss_type,
         "date_of_loss": extraction.date_of_loss,
         "date_reported": extraction.date_reported,
         "description": extraction.description,
-        "estimated_damage": round(float(extraction.estimated_damage), 2),
-        "vehicle_acv": extraction.vehicle_acv,
-        "deductible": round(deductible, 2),
-        "stated_deductible": extraction.stated_deductible,
-        "limit": round(limit, 2),
+        "estimated_damage": estimated,
+        "vehicle_acv": vehicle_acv,
+        "deductible": deductible,
+        "stated_deductible": stated,
+        "limit": limit,
         "injuries": extraction.injuries,
         "police_report": extraction.police_report,
-        "fact_tags": list(extraction.fact_tags),
-        "aftermarket_amount": round(float(extraction.aftermarket_amount), 2),
-        "mold_amount": round(float(extraction.mold_amount), 2),
+        "fact_tags": [
+            tag for tag in (canonical_fact_tag(item) for item in extraction.fact_tags) if tag
+        ],
+        "aftermarket_amount": cents(extraction.aftermarket_amount),
+        "mold_amount": cents(extraction.mold_amount),
         "fraud_features": features,
         "extraction_confidence": round(confidence, 4),
         "notes": notes,

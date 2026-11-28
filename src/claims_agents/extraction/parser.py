@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from claims_agents.errors import ExtractionError
+from claims_agents.money import cents
 from claims_agents.schemas import ClaimExtraction, FraudFeatureInput
 
 _LOSS_ALIASES = {
@@ -57,6 +59,17 @@ _REQUIRED = (
 )
 
 
+def canonical_loss_type(value: str) -> str | None:
+    """Map a notice's loss label onto the coverage engine's vocabulary."""
+    return _LOSS_ALIASES.get(value.strip().lower())
+
+
+def canonical_fact_tag(value: str) -> str:
+    """Lowercase a fact tag and turn spaces or hyphens into the form's underscores."""
+    cleaned = value.strip().lower().replace("-", " ").replace("_", " ")
+    return "_".join(part for part in cleaned.split() if part)
+
+
 def _line(text: str, label: str) -> str | None:
     match = re.search(rf"(?im)^{re.escape(label)}\s*:\s*(.+?)\s*$", text)
     if match is None:
@@ -66,13 +79,19 @@ def _line(text: str, label: str) -> str | None:
 
 
 def _money(value: str | None) -> float | None:
+    """Parse a notice amount. Missing stays missing. Negative and non-finite do not."""
     if value is None:
         return None
-    cleaned = value.replace(",", "").replace("$", "")
+    cleaned = value.replace(",", "").replace("$", "").strip()
+    if not cleaned:
+        raise ExtractionError(f"could not parse amount {value!r}")
     try:
-        return float(cleaned)
-    except ValueError as exc:
+        number = Decimal(cleaned)
+    except InvalidOperation as exc:
         raise ExtractionError(f"could not parse amount {value!r}") from exc
+    if not number.is_finite() or number < 0:
+        raise ExtractionError(f"could not parse amount {value!r}")
+    return cents(number)
 
 
 def _yes(value: str | None) -> bool:
@@ -97,7 +116,7 @@ def parse_fnol(text: str) -> ClaimExtraction:
     policy_id = _line(text, "Policy number")
     claimant = _line(text, "Named insured")
     raw_loss = _line(text, "Loss type")
-    loss_type = _LOSS_ALIASES.get((raw_loss or "").lower())
+    loss_type = canonical_loss_type(raw_loss) if raw_loss else None
     description_match = re.search(
         r"(?is)^description:\s*(.+?)(?:\nfact tags:|\Z)",
         text,
@@ -108,13 +127,19 @@ def parse_fnol(text: str) -> ClaimExtraction:
     if tags_raw is None or tags_raw.lower() == "none":
         fact_tags: list[str] = []
     else:
-        fact_tags = [tag.strip().lower() for tag in tags_raw.split(",") if tag.strip()]
+        fact_tags = [canonical_fact_tag(tag) for tag in tags_raw.split(",") if tag.strip()]
 
     features: dict[str, float] = {}
     for key in _FEATURE_KEYS:
         raw = _line(text, key)
         if raw is not None:
-            features[key] = float(raw)
+            try:
+                number = Decimal(raw.strip())
+            except InvalidOperation as exc:
+                raise ExtractionError(f"invalid {key}: {raw}") from exc
+            if not number.is_finite():
+                raise ExtractionError(f"invalid {key}: {raw}")
+            features[key] = float(number)
 
     present = {
         "claim_id": claim_id,

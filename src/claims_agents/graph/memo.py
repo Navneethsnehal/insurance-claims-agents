@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from claims_agents.money import cents
+
 
 def as_dict(value: object) -> dict[str, Any]:
     if isinstance(value, dict):
@@ -22,7 +24,7 @@ def compose_memo(state: Mapping[str, Any]) -> dict[str, Any]:
     payout = as_dict(state.get("payout"))
     fraud = as_dict(state.get("fraud"))
     outcome = coverage.get("outcome")
-    system_indemnity = float(payout.get("indemnity") or 0)
+    system_indemnity = cents(payout.get("indemnity") or 0)
     rejected = isinstance(human, dict) and human.get("decision") == "reject"
     if state.get("halt_reason") and not coverage:
         recommendation = "refer"
@@ -52,8 +54,8 @@ def compose_memo(state: Mapping[str, Any]) -> dict[str, Any]:
         "claim_id": str(state.get("claim_id") or ""),
         "recommendation": recommendation,
         "outcome": outcome,
-        "final_indemnity": round(final_indemnity, 2),
-        "system_indemnity": round(system_indemnity, 2),
+        "final_indemnity": cents(final_indemnity),
+        "system_indemnity": cents(system_indemnity),
         "fraud_score": fraud.get("score"),
         "fraud_band": fraud.get("band"),
         "escalation_reasons": list(state.get("escalation_reasons") or []),

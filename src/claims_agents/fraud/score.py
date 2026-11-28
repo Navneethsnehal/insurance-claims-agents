@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -33,7 +34,9 @@ class FraudScorer:
     def assess(self, claim: dict[str, Any]) -> dict[str, Any]:
         features = claim["fraud_features"]
         vector = vectorize(features)
-        model_score = float(self.model.predict_proba(vector.reshape(1, -1))[0, 1])
+        raw_score = float(self.model.predict_proba(vector.reshape(1, -1))[0, 1])
+        # NaN compares false, so max(NaN, rule) drops a real rule hit. Fail closed.
+        model_score = 1.0 if not math.isfinite(raw_score) else raw_score
         hits = apply_rules(features)
         rules = rule_score(hits)
         score = min(1.0, max(model_score, rules))

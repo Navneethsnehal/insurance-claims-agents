@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from claims_agents.llm.base import LLMResponse
+from claims_agents.llm.base import LLMResponse, token_response
 
 
 class OpenAIProvider:
@@ -18,26 +18,31 @@ class OpenAIProvider:
         self.model = model
         self._client = client
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
         client = self._client if self._client is not None else self._build_client()
         started = time.perf_counter()
-        response = client.chat.completions.create(
-            model=self.model,
-            temperature=0,
-            response_format={"type": "json_object"},
-            messages=[
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "temperature": 0,
+            "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-        )
+        }
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        response = client.chat.completions.create(**kwargs)
         text = response.choices[0].message.content or ""
+        latency_ms = (time.perf_counter() - started) * 1000
         usage = response.usage
+        if usage is None:
+            return token_response(text, self.model, system, user, latency_ms)
         return LLMResponse(
             text=text,
             model=self.model,
             input_tokens=int(usage.prompt_tokens),
             output_tokens=int(usage.completion_tokens),
-            latency_ms=(time.perf_counter() - started) * 1000,
+            latency_ms=latency_ms,
         )
 
     def _build_client(self) -> Any:
@@ -52,7 +57,8 @@ class AnthropicProvider:
         self.model = model
         self._client = client
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
+        del json_mode
         client = self._client if self._client is not None else self._build_client()
         started = time.perf_counter()
         response = client.messages.create(
@@ -63,13 +69,16 @@ class AnthropicProvider:
             messages=[{"role": "user", "content": user}],
         )
         text = "".join(getattr(block, "text", "") for block in response.content)
+        latency_ms = (time.perf_counter() - started) * 1000
         usage = response.usage
+        if usage is None:
+            return token_response(text, self.model, system, user, latency_ms)
         return LLMResponse(
             text=text,
             model=self.model,
             input_tokens=int(usage.input_tokens),
             output_tokens=int(usage.output_tokens),
-            latency_ms=(time.perf_counter() - started) * 1000,
+            latency_ms=latency_ms,
         )
 
     def _build_client(self) -> Any:
