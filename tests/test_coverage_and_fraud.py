@@ -115,6 +115,16 @@ def test_mold_without_a_sudden_discharge_is_excluded() -> None:
     assert "EXC-MOLD" in {item["clause_id"] for item in decision["citations"]}
 
 
+def test_mold_above_the_loss_does_not_make_a_negative_basis() -> None:
+    claim = _claim_for("CLM-1013")
+    claim["mold_amount"] = 20_000
+    corpus = load_corpus(_settings().corpus_path)
+    decision = decide_coverage(claim, corpus, HybridRetriever(corpus.clauses), _settings())
+    assert decision["outcome"] == "partial"
+    assert decision["covered_basis"] == 0
+    assert estimate_payout(claim, decision)["indemnity"] == 0
+
+
 def test_rule_boundaries() -> None:
     def features(**overrides: float) -> dict[str, float]:
         base = dict.fromkeys(FEATURE_NAMES, 0.0)
@@ -125,6 +135,25 @@ def test_rule_boundaries() -> None:
     assert {hit.code for hit in quiet}.isdisjoint({"early_high_value", "delayed_report"})
     fired = apply_rules(features(policy_age_days=29, claim_amount=15000, days_to_report=46))
     assert {hit.code for hit in fired} == {"early_high_value", "delayed_report"}
+
+    assert "no_police_high_value" not in {
+        hit.code for hit in apply_rules(features(police_report=0, claim_amount=19_999))
+    }
+    assert "no_police_high_value" in {
+        hit.code for hit in apply_rules(features(police_report=0, claim_amount=20_000))
+    }
+    assert "no_police_high_value" not in {
+        hit.code for hit in apply_rules(features(police_report=1, claim_amount=20_000))
+    }
+
+    low_damage = features(attorney_involved=1, repair_to_acv_ratio=0.249, claim_amount=10_000)
+    assert "low_damage_attorney" in {hit.code for hit in apply_rules(low_damage)}
+    at_ratio = features(attorney_involved=1, repair_to_acv_ratio=0.25, claim_amount=10_000)
+    assert "low_damage_attorney" not in {hit.code for hit in apply_rules(at_ratio)}
+    assert "repeat_provider" not in {
+        hit.code for hit in apply_rules(features(provider_repeat_count=3))
+    }
+    assert "repeat_provider" in {hit.code for hit in apply_rules(features(provider_repeat_count=4))}
 
 
 def test_liability_deductible_is_zero() -> None:
@@ -179,6 +208,52 @@ def test_rules_fire_on_prior_siu_and_stay_quiet_on_a_clean_file() -> None:
     assert "prior_siu" in {hit.code for hit in hits}
     clean = _claim_for("CLM-1001")
     assert apply_rules(clean["fraud_features"]) == []  # type: ignore[arg-type]
+
+
+def test_notice_amounts_round_half_up() -> None:
+    from claims_agents.extraction.render import render_fnol
+
+    document = render_fnol(
+        claim_id="CLM-CENT",
+        policy_id="POL-AUTO-STD",
+        claimant_name="Casey Brooks",
+        loss_type="liability",
+        date_of_loss="2024-06-12",
+        date_reported="2024-06-12",
+        estimated_damage=2.675,
+        description="The insured struck a mailbox while turning out of a driveway.",
+        fact_tags=(),
+        features={"policy_age_days": 400},
+        police_report=True,
+    )
+    parsed = parse_fnol(document)
+    assert parsed.estimated_damage == 2.68
+    corpus = load_corpus(_settings().corpus_path)
+    claim = normalize_claim(parsed, claim_id="CLM-CENT", policy_id="POL-AUTO-STD", corpus=corpus)
+    decision = decide_coverage(claim, corpus, HybridRetriever(corpus.clauses), _settings())
+    estimate = estimate_payout(claim, decision)
+    assert decision["outcome"] == "covered"
+    assert claim["deductible"] == 0
+    assert estimate["indemnity"] == 2.68
+    assert estimate["reserve"] == 2.68
+
+
+def test_non_finite_model_score_does_not_drop_the_rules() -> None:
+    class _NanModel:
+        def predict_proba(self, rows: np.ndarray) -> np.ndarray:
+            del rows
+            return np.array([[0.0, float("nan")]])
+
+    features = dict.fromkeys(FEATURE_NAMES, 0.0)
+    features["prior_siu_referral"] = 1.0
+    features["claim_amount"] = 1_000.0
+    scored = FraudScorer(_NanModel(), np.zeros(len(FEATURE_NAMES)), 0.65).assess(
+        {"fraud_features": features}
+    )
+    assert scored["model_score"] == 1.0
+    assert scored["score"] == 1.0
+    assert scored["band"] == "high"
+    assert "prior_siu" in {flag["code"] for flag in scored["flags"]}
 
 
 def test_fraud_band_thresholds() -> None:

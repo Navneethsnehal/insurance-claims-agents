@@ -131,6 +131,7 @@ def _luhn_span_end(tokens: list[str], start: int) -> int | None:
             break
         if len(digits) > 19:
             break
-        if 13 <= len(digits) <= 19 and _luhn_ok(digits):
+        # A separator does not extend the match. "4111111111111111 123" keeps the space.
+        if token.isdigit() and 13 <= len(digits) <= 19 and _luhn_ok(digits):
             last_good = index
     return last_good

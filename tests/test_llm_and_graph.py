@@ -38,8 +38,8 @@ class _Flaky:
         self.failures = failures
         self.calls = 0
 
-    def complete(self, *, system: str, user: str) -> Any:
-        del system, user
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> Any:
+        del system, user, json_mode
         self.calls += 1
         text = "not-json" if self.calls <= self.failures else '{"value": 3}'
         return token_response(text, self.model, "s", "u", 1.0)
@@ -54,6 +54,46 @@ def test_structured_output_retries_then_accepts() -> None:
     result = complete_structured(llm, system="s", user="u", schema=_Echo, retries=2)
     assert result.parsed.value == 3
     assert result.attempts == 3
+
+
+def test_structured_output_asks_for_json() -> None:
+    class _Recording:
+        model = "fake-claims-v1"
+
+        def __init__(self) -> None:
+            self.json_mode = False
+
+        def complete(self, *, system: str, user: str, json_mode: bool = False) -> Any:
+            del system, user
+            self.json_mode = json_mode
+            return token_response('{"value": 4}', self.model, "s", "u", 1.0)
+
+    llm = _Recording()
+    parsed = complete_structured(llm, system="s", user="u", schema=_Echo, retries=0)
+    assert parsed.parsed.value == 4
+    assert llm.json_mode is True
+
+
+def test_openai_json_mode_is_only_for_extraction() -> None:
+    seen: list[dict[str, object]] = []
+
+    class _Completions:
+        def create(self, **kwargs: object) -> SimpleNamespace:
+            seen.append(dict(kwargs))
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(message=SimpleNamespace(content="Claim CLM-1 is covered."))
+                ],
+                usage=None,
+            )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions()))
+    provider = OpenAIProvider("key", "gpt-4o-mini", client=client)
+    memo = provider.complete(system="TASK: write_memo", user="{}")
+    assert "response_format" not in seen[0]
+    assert memo.text.startswith("Claim")
+    provider.complete(system="TASK: extract_claim", user="{}", json_mode=True)
+    assert seen[1]["response_format"] == {"type": "json_object"}
 
 
 def test_structured_output_gives_up() -> None:
@@ -243,6 +283,19 @@ def test_supervisor_policy_unit() -> None:
         },
         settings,
     ) == ["low_extraction_confidence", "low_coverage_confidence"]
+    assert escalation_reasons(
+        {
+            "claim": {"estimated_damage": float("nan"), "extraction_confidence": float("nan")},
+            "coverage": {"confidence": float("nan")},
+            "fraud": {"score": float("nan")},
+        },
+        settings,
+    ) == [
+        "fraud_score",
+        "high_value",
+        "low_extraction_confidence",
+        "low_coverage_confidence",
+    ]
     assert worker_path([{"node": "guardrails"}, {"node": "supervisor"}], "intake") == [
         "guardrails",
         "intake",
@@ -325,6 +378,24 @@ def test_invalid_human_decision_stays_resumable() -> None:
     assert resumed["memo"]["recommendation"] == "pay"
     assert resumed["memo"]["final_indemnity"] == 41500
     assert resumed["human_decision"]["reviewer"] == "sam"
+
+
+def test_negative_damage_is_referred() -> None:
+    deps = build_dependencies(Settings(_env_file=None))
+    graph = build_graph(deps)
+    scenario = next(item for item in scenarios() if item.claim_id == "CLM-1001")
+    document = scenario.document().replace(
+        "Estimated damage USD: 6400",
+        "Estimated damage USD: -100",
+    )
+    graph.invoke(
+        initial_state("CLM-NEG", scenario.policy_id, [document]),
+        thread_config("CLM-NEG"),
+    )
+    values = graph.get_state(thread_config("CLM-NEG")).values
+    assert values["halt_reason"] == "extraction_failed"
+    assert values["memo"]["recommendation"] == "refer"
+    assert values["memo"]["final_indemnity"] == 0
 
 
 def test_unparseable_feature_halts_instead_of_crashing() -> None:

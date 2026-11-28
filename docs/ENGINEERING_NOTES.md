@@ -23,7 +23,7 @@ These notes describe the tree as it is. Thresholds, file roles, and test names c
 | `src/claims_agents/fraud/train.py` | Seeded synthetic generator, gradient boosting, `load_bundle`. |
 | `src/claims_agents/fraud/score.py` | Publishes `min(1, max(model, rules))` and a band. |
 | `src/claims_agents/fraud/explain.py` | One-feature ablation against the training-median vector. |
-| `src/claims_agents/payout/estimator.py` | `max(0, min(basis, limit) - deductible)`. Reserve is indemnity, or indemnity × 1.15 when coverage confidence is below 0.8. |
+| `src/claims_agents/payout/estimator.py` | Indemnity and reserve, half-up to the cent. Actual cash value caps an auto physical-damage loss. The reserve load cannot exceed what the form can pay. |
 | `src/claims_agents/graph/routing.py` | `choose_next` and the escalation thresholds. |
 | `src/claims_agents/graph/memo.py` | Recommendation and final indemnity. The model does not choose them. |
 | `src/claims_agents/graph/workflow.py` | LangGraph `StateGraph`, node bodies, interrupt, trace. |
@@ -126,23 +126,38 @@ Boundary tests that were not covering a new defect:
 | `test_rule_boundaries` | Early high value is age `< 30`. Delayed report is days `> 45`. The equal boundaries must not fire. |
 | `test_liability_deductible_is_zero` | Liability uses deductible 0 and grant `COV-LIAB`. No golden scenario is liability. |
 
-This run of `pytest --cov=claims_agents --cov-report=term-missing --cov-fail-under=80` is 56 tests at 91.77% branch coverage.
+The first review's pytest run was 56 tests at 91.77% branch coverage. The payout branch landed after that note. The combined tree, before the second review, was 69 tests at 92.07% branch coverage.
+
+## Second review
+
+1. **A hyphenated exclusion tag was paid.** `wear-and-tear` stayed hyphenated, missed `EXC-WEAR`, and a wear loss was covered. `sudden-discharge` missed the mold exception, so a sudden plumbing loss with mold was excluded instead of partial. Fact tags now fold spaces and hyphens into underscores before the form is consulted.
+
+2. **A negative damage amount was closed as a payment.** `Estimated damage USD: -100` parsed, coverage stayed `covered` at confidence 0.92, and the memo said `pay` with indemnity 0. No threshold fired. The parser and `ClaimExtraction` now reject a negative or non-finite damage, actual cash value, aftermarket amount, or mold amount. The fake provider returns `{}`, structured validation fails, and the file is `refer` / `extraction_failed`.
+
+3. **Notice amounts were rounded with bankers' rounding before the indemnity math.** `round(2.675, 2)` is 2.67. Intake, coverage basis, and the memo now use the same half-up cent as `estimate_payout`. A liability notice for 2.675 pays 2.68.
+
+4. **A card run ate the separator in front of leftover digits.** `4111111111111111 123` became `[REDACTED_CARD]123`. The Luhn match now ends on the last valid digit, so the space stays.
+
+5. **A non-finite fraud score skipped review and could hide a rule.** `max(NaN, 0.80)` is NaN, and `NaN >= 0.65` is false, so a prior SIU referral did not escalate. A non-finite model score is published as 1.0. Non-finite damage, extraction confidence, coverage confidence, or fraud score each force the matching escalation reason.
+
+6. **The OpenAI adapter forced a JSON object for every call, including the memo.** The memo is one paragraph. `json_mode` is set only by the structured extraction path. The default completion does not send `response_format`.
+
+The reserve cap called out below as not done was already fixed on `cursor/payout-edge-cases-eec3`: a low-confidence load cannot exceed actual cash value or the limit, minus the deductible.
 
 ## Not done
 
 - The claim index is still process-local. With `CLAIMS_CHECKPOINTER=postgres`, a restart would keep the checkpoint and lose the index, so `get` returns 404. CI does not run that path. `enter_checkpointer` is not tested against a live server.
 - A loss type with no grant is `excluded` at confidence 0.45, so it pauses for a person, but approve still denies. The reviewer cannot turn that file into a payment. ADR 0005 says approval is not a coverage override. That is consistent for a listed exclusion and awkward for an unrecognized peril.
-- Reserve is not capped at the policy limit. Confidence below 0.8 multiplies indemnity by 1.15, and indemnity can already be `limit - deductible`.
 - `load_bundle` retrains and rewrites `train.csv` and `test.csv` when the joblib is missing, unreadable, or fit on a different feature list (ADR 0004). A corrupt model on API startup rewrites the datasets.
-- Rules `no_police_high_value` and `low_damage_attorney` have no direct test. `evals/__main__.py` (the exit-1 path) is not called by pytest; CI runs it as `make eval`.
-- The dashboard does not show `pii_findings`.
+- `evals/__main__.py` (the exit-1 path) is not called by pytest; CI runs it as `make eval`.
+- The dashboard does not show `pii_findings`, and its indemnity and reserve metrics are whole dollars.
 - Bare 10-digit phone numbers are not redacted.
 - The narrative sanitizer only matches uppercase clause tokens.
 - Description prose does not become a fact tag. `flood` in the narrative does nothing unless the fact-tag line or the model JSON says so.
 - Hashed vectors are not a semantic embedder, and the BM25 index is rebuilt on every search. Both are the local-index tradeoff in ADR 0003.
 - The fraud high band uses `fraud_hitl_threshold`. The medium band is a fixed 0.35.
 
-## Commands from this run
+## Commands from the second review
 
 ```text
 ruff 0.17.1 check src tests ui scripts
@@ -152,4 +167,4 @@ pytest --cov=claims_agents --cov-report=term-missing --cov-fail-under=80
 python3 -m claims_agents.evals
 ```
 
-Eval gate: pass. 17 cases. Holdout 1200 rows, prevalence 0.207, ROC AUC 0.9037, precision at 100 = 0.9700. Routing, coverage, citation faithfulness, payout accuracy, and retrieval recall were 1.0000. PII leaks were 0. Mean / p50 / p95 latency were 11.58 / 11.17 / 11.87 ms. Mean tokens were 266.6 in and 216.4 out. Cost was 0. Those latency figures are from this run; they move. The accuracy figures are the fake provider plus the saved model.
+Second-review run of those commands: ruff 0.17.1 check and format check passed, mypy passed, pytest was 77 tests at 92.57% branch coverage, and the eval gate passed. 17 cases. Holdout 1200 rows, prevalence 0.207, ROC AUC 0.9037, precision at 100 = 0.9700. Routing, coverage, citation faithfulness, payout accuracy, and retrieval recall were 1.0000. PII leaks were 0. Mean / p50 / p95 latency were 11.68 / 11.13 / 11.94 ms. Mean tokens were 266.6 in and 216.4 out. Cost was 0. Those latency figures are from this run; they move. The accuracy figures are the fake provider plus the saved model.

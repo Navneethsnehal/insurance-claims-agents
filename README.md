@@ -28,10 +28,10 @@ flowchart TD
 
 ## What it does
 
-- **Intake.** Labeled FNOL text becomes a `ClaimExtraction`. Deductible and limit are copied from the policy declarations. A stated deductible on the notice does not change them. Loss labels such as `crash` or `Collision`, and fact tags such as `wear and tear`, are mapped onto the vocabulary the coverage engine uses.
+- **Intake.** Labeled FNOL text becomes a `ClaimExtraction`. Deductible and limit are copied from the policy declarations. A stated deductible on the notice does not change them. Loss labels such as `crash` or `Collision`, and fact tags such as `wear and tear` or `wear-and-tear`, are mapped onto the vocabulary the coverage engine uses. A negative or non-finite amount fails extraction and the file is referred.
 - **Coverage.** For one policy, BM25 and 256-dimensional hashed token vectors are fused with reciprocal rank fusion. The decision is code: covered, excluded, or partial, with quotes cut from the clause text. A clause that was not in the top-k search is marked `lookup`.
 - **Fraud.** A gradient-boosting model on 14 synthetic features is fused with SIU rules by `min(1, max(model, rules))`. The rule score is the heaviest single rule, not a sum. Explanations are one-feature ablations against the training median.
-- **Payout.** Indemnity is `max(0, min(basis, limit) - deductible)`. When coverage confidence is below 0.8, the reserve is indemnity × 1.15. Otherwise the reserve equals indemnity.
+- **Payout.** Indemnity is settled to the cent, half-up. It is the lesser of the covered basis, the policy limit, and any stated non-negative vehicle actual cash value, minus the deductible, and never below zero. Liability and homeowners losses ignore actual cash value. A negative deductible, limit, or basis counts as zero. When coverage confidence is at least 0.8 the reserve equals indemnity. Below that the reserve is indemnity × 1.15, capped at the most the policy can pay.
 - **Supervisor.** `choose_next` picks the next node. After payout, high-severity injection, fraud score ≥ 0.65, estimated damage ≥ $25,000, or extraction or coverage confidence < 0.55 routes to `human_review`. A zero confidence is below that line. A finished memo ends the graph. A halt still writes a memo with recommendation `refer`.
 - **Human review.** The node calls LangGraph `interrupt`. Approve keeps the system indemnity. Reject forces recommendation `deny` and indemnity 0. An excluded outcome stays `deny` on approve. A resume value other than approve or reject raises `ClaimStateError` in the service before the graph is invoked.
 - **Guardrails.** Email, SSN, US phone numbers (including `(214)555-0198`), labeled dates of birth, and Luhn-valid card numbers are redacted. Findings stored on the claim are kind and count. Injection spans are replaced with `[INJECTION_REMOVED]` and the file is escalated. Memo prose drops clause-shaped tokens that are not on the decision.
@@ -98,8 +98,8 @@ CLM-1010 in the same book is a 42000 collision. The eval run left it interrupted
 | Retrieval recall | 1.0000 | reported |
 | PII leaks | 0 | 0 |
 | Holdout prevalence | 0.207 | reported |
-| Mean latency | 11.58 ms | reported |
-| p50 / p95 latency | 11.17 ms / 11.87 ms | reported |
+| Mean latency | 11.68 ms | reported |
+| p50 / p95 latency | 11.13 ms / 11.94 ms | reported |
 | Mean tokens (in / out) | 266.6 / 216.4 | reported |
 | Total cost | 0 | reported |
 
@@ -107,7 +107,7 @@ Latency is from that run and moves. The accuracy rows are the fake provider and 
 
 Faithfulness requires every quote to be an exact substring of the cited clause. Retrieval recall is the fraction of citations that came from the top-k search rather than a direct lookup. A planted identifier that survives into the checkpoint fails the run.
 
-`make ci` is ruff 0.17.1 (`ruff check` and `ruff format --check`), mypy, pytest with a branch-coverage floor of 80%, and the eval gate. The pytest run here was 56 tests at 91.77% branch coverage.
+`make ci` is ruff 0.17.1 (`ruff check` and `ruff format --check`), mypy, pytest with a branch-coverage floor of 80%, and the eval gate. The pytest run here was 77 tests at 92.57% branch coverage.
 
 ## Layout
 

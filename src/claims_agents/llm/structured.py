@@ -44,7 +44,7 @@ def complete_structured(
     prompt = user
     last_error = "no attempt"
     for attempt in range(1, retries + 2):
-        response = llm.complete(system=system, user=prompt)
+        response = llm.complete(system=system, user=prompt, json_mode=True)
         try:
             parsed = schema.model_validate_json(extract_json(response.text))
         except ValidationError as exc:

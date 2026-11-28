@@ -18,18 +18,20 @@ class OpenAIProvider:
         self.model = model
         self._client = client
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
         client = self._client if self._client is not None else self._build_client()
         started = time.perf_counter()
-        response = client.chat.completions.create(
-            model=self.model,
-            temperature=0,
-            response_format={"type": "json_object"},
-            messages=[
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "temperature": 0,
+            "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-        )
+        }
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        response = client.chat.completions.create(**kwargs)
         text = response.choices[0].message.content or ""
         latency_ms = (time.perf_counter() - started) * 1000
         usage = response.usage
@@ -55,7 +57,8 @@ class AnthropicProvider:
         self.model = model
         self._client = client
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
+        del json_mode
         client = self._client if self._client is not None else self._build_client()
         started = time.perf_counter()
         response = client.messages.create(

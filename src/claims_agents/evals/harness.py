@@ -46,8 +46,6 @@ def _holdout_metrics(deps: Dependencies) -> dict[str, float]:
         rows: list[list[float]] = []
         labels: list[int] = []
         for record in reader:
-            if record is None:
-                continue
             rows.append([float(record[name]) for name in FEATURE_NAMES])
             labels.append(int(float(record["is_fraud"])))
     features = np.asarray(rows, dtype=np.float64)

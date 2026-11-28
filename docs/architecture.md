@@ -65,6 +65,7 @@ The engine is a small underwriting program over the form, not a classifier.
 
 - Auto collision grants `COV-COLL`. Comprehensive perils (theft, vandalism, weather, animal, fire) grant `COV-COMP`. Liability grants `COV-LIAB`.
 - Home water grants `COV-WATER`, fire grants `COV-FIRE`, theft and vandalism grant `COV-PP`.
+- Fact tags are matched after spaces and hyphens are folded into underscores, so `wear-and-tear` is the same tag as `wear_and_tear`.
 - Hard exclusions: intentional, racing, wear and tear, business use, flood, earth movement, neglect.
 - Theft without a police report fails `COND-THEFT-POLICE`.
 - Mold without a sudden discharge is `EXC-MOLD`. Mold with a sudden discharge and a mold amount is partial.

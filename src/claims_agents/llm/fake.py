@@ -18,7 +18,8 @@ from claims_agents.llm.structured import extract_json
 class FakeLLM:
     model = "fake-claims-v1"
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
+        del json_mode
         started = time.perf_counter()
         if "TASK: extract_claim" in system:
             text = self._extract(user)

@@ -24,8 +24,13 @@ class LLMResponse:
 class LLMClient(Protocol):
     model: str
 
-    def complete(self, *, system: str, user: str) -> LLMResponse:
-        """Return a completion. Implementations must not log the raw user text."""
+    def complete(self, *, system: str, user: str, json_mode: bool = False) -> LLMResponse:
+        """Return a completion. Implementations must not log the raw user text.
+
+        ``json_mode`` asks a provider that supports it to constrain the
+        extraction call to a JSON object. The memo call leaves it off so the
+        paragraph is prose.
+        """
 
 
 def token_response(text: str, model: str, system: str, user: str, latency_ms: float) -> LLMResponse:

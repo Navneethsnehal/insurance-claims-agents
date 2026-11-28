@@ -8,9 +8,11 @@ that miss the top-k are marked ``lookup`` and counted against retrieval recall.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from claims_agents.config import Settings
+from claims_agents.money import to_cents
 from claims_agents.retrieval.corpus import Corpus, Policy
 from claims_agents.retrieval.hybrid import HybridRetriever
 
@@ -105,22 +107,25 @@ def decide_coverage(
     hard = [_HARD_TAGS[tag] for tag in _HARD_TAGS if tag in tags]
     if loss == "theft" and not claim.get("police_report"):
         hard.append("COND-THEFT-POLICE")
+    mold_amount = to_cents(claim.get("mold_amount") or 0)
+    aftermarket_amount = to_cents(claim.get("aftermarket_amount") or 0)
+    sublimit = to_cents(settings.aftermarket_sublimit)
     if "mold" in tags and "sudden_discharge" not in tags:
         hard.append("EXC-MOLD")
     partial: list[str] = []
-    if "mold" in tags and "sudden_discharge" in tags and float(claim.get("mold_amount") or 0) > 0:
+    if "mold" in tags and "sudden_discharge" in tags and mold_amount > 0:
         partial.append("EXC-MOLD")
-    if float(claim.get("aftermarket_amount") or 0) > settings.aftermarket_sublimit:
+    if aftermarket_amount > sublimit:
         partial.append("EXC-AFTERMARKET")
     hard = _unique(hard)
     partial = [clause_id for clause_id in _unique(partial) if clause_id not in hard]
     grant_id = _grant_for(policy, loss)
-    damage = float(claim["estimated_damage"])
+    damage = to_cents(claim["estimated_damage"])
 
     selected: list[tuple[str, str]]
+    basis = Decimal(0)
     if hard:
         outcome = "excluded"
-        basis = 0.0
         confidence = 0.93
         selected = [
             (clause_id, "condition" if clause_id.startswith("COND") else "exclusion")
@@ -132,11 +137,11 @@ def decide_coverage(
         outcome = "partial"
         basis = damage
         if "EXC-AFTERMARKET" in partial:
-            excess = float(claim.get("aftermarket_amount") or 0) - settings.aftermarket_sublimit
-            basis -= max(0.0, excess)
+            basis -= max(Decimal(0), aftermarket_amount - sublimit)
         if "EXC-MOLD" in partial:
-            basis -= float(claim.get("mold_amount") or 0)
-        basis = max(0.0, basis)
+            basis -= mold_amount
+        if basis < 0:
+            basis = Decimal(0)
         confidence = 0.86
         selected = []
         if grant_id:
@@ -145,7 +150,6 @@ def decide_coverage(
         selected.append(("LIM-TERMS", "limit"))
     elif grant_id is None:
         outcome = "excluded"
-        basis = 0.0
         confidence = 0.45
         selected = []
     else:
@@ -166,7 +170,7 @@ def decide_coverage(
         "outcome": outcome,
         "citations": citations,
         "rationale": " ".join(rationale_bits),
-        "covered_basis": round(basis, 2),
+        "covered_basis": float(basis),
         "confidence": round(confidence, 2),
         "retrieved_ids": retrieved_ids,
     }

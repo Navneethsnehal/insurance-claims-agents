@@ -7,6 +7,7 @@ trips, then the memo.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -43,7 +44,11 @@ def choose_next(state: Mapping[str, Any]) -> str:
 
 
 def _as_float(value: object, default: float) -> float:
-    """Parse a metric. Missing values use ``default``; numeric zero does not."""
+    """Parse a metric.
+
+    Missing and non-numeric values use ``default``. Numeric zero does not.
+    A non-finite number is returned unchanged so the caller can fail closed.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return default
     try:
@@ -59,21 +64,23 @@ def escalation_reasons(state: Mapping[str, Any], settings: Settings) -> list[str
         reasons.append("prompt_injection")
     fraud = state.get("fraud") or {}
     fraud_score = _as_float(fraud.get("score"), 0.0) if isinstance(fraud, dict) else 0.0
-    if fraud_score >= settings.fraud_hitl_threshold:
+    if not math.isfinite(fraud_score) or fraud_score >= settings.fraud_hitl_threshold:
         reasons.append("fraud_score")
     claim = state.get("claim") or {}
     if isinstance(claim, dict):
-        if _as_float(claim.get("estimated_damage"), 0.0) >= settings.value_hitl_threshold:
+        damage = _as_float(claim.get("estimated_damage"), 0.0)
+        if not math.isfinite(damage) or damage >= settings.value_hitl_threshold:
             reasons.append("high_value")
         confidence = _as_float(claim.get("extraction_confidence"), 1.0)
-        if confidence < settings.confidence_escalation_threshold:
+        if not math.isfinite(confidence) or confidence < settings.confidence_escalation_threshold:
             reasons.append("low_extraction_confidence")
     coverage = state.get("coverage") or {}
-    low_coverage = isinstance(coverage, dict) and bool(coverage)
-    if low_coverage and _as_float(coverage.get("confidence"), 1.0) < (
-        settings.confidence_escalation_threshold
-    ):
-        reasons.append("low_coverage_confidence")
+    if isinstance(coverage, dict) and coverage:
+        coverage_confidence = _as_float(coverage.get("confidence"), 1.0)
+        if not math.isfinite(coverage_confidence) or coverage_confidence < (
+            settings.confidence_escalation_threshold
+        ):
+            reasons.append("low_coverage_confidence")
     return reasons
 
 
