@@ -53,7 +53,7 @@ make api
 
 The API listens on `http://127.0.0.1:8000`. In another shell, `make ui` starts the reviewer on `http://127.0.0.1:8501`. It reads `CLAIMS_API_URL` (default `http://localhost:8000`).
 
-`make train` reruns the seeded fraud generator (train seed 42, holdout seed 43) and rewrites `data/fraud/*.csv` and `data/models/fraud_gbm.joblib`.
+`make train` reruns the seeded fraud generator (train seed 42, holdout seed 43) and rewrites `data/fraud/*.csv` and `data/models/fraud_gbm.joblib`. Loading that model does not rewrite them. A missing, unreadable, or incompatible artifact raises `FraudModelError`.
 
 ```bash
 docker compose up --build
@@ -107,7 +107,7 @@ Latency is from that run and moves. The accuracy rows are the fake provider and 
 
 Faithfulness requires every quote to be an exact substring of the cited clause. Retrieval recall is the fraction of citations that came from the top-k search rather than a direct lookup. A planted identifier that survives into the checkpoint fails the run.
 
-`make ci` is ruff 0.17.1 (`ruff check` and `ruff format --check`), mypy, pytest with a branch-coverage floor of 80%, and the eval gate. The pytest run here was 77 tests at 92.57% branch coverage.
+`make ci` is ruff 0.17.1 (`ruff check` and `ruff format --check`), mypy, pytest with a branch-coverage floor of 80%, and the eval gate. The pytest run here was 79 tests at 93.06% branch coverage.
 
 ## Layout
 

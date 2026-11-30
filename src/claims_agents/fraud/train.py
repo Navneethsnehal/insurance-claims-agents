@@ -15,6 +15,7 @@ import numpy as np
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.metrics import roc_auc_score
 
+from claims_agents.errors import FraudModelError
 from claims_agents.fraud.features import FEATURE_NAMES
 
 TRAIN_SEED = 42
@@ -152,20 +153,45 @@ def train_and_save(
     return metrics
 
 
-def load_bundle(model_path: Path, train_csv: Path, test_csv: Path) -> dict[str, object]:
-    if model_path.exists():
-        try:
-            bundle = joblib.load(model_path)
-        except Exception:
-            bundle = None
-        names = list(bundle.get("feature_names", [])) if isinstance(bundle, dict) else []
-        if names == list(FEATURE_NAMES) and isinstance(bundle, dict):
-            return bundle
-    train_and_save(model_path, train_csv, test_csv)
-    loaded = joblib.load(model_path)
+def load_bundle(model_path: Path) -> dict[str, object]:
+    """Read a saved fraud bundle.
+
+    This does not train and does not write. A missing, unreadable, or
+    incompatible artifact raises ``FraudModelError``. ``make train`` is the
+    command that rewrites the model and the fraud CSVs. Scoring must not be
+    able to regenerate the holdout it is measured against.
+    """
+    if not model_path.is_file():
+        raise FraudModelError(
+            f"fraud model not found at {model_path}. Run `make train` to create it."
+        )
+    try:
+        loaded = joblib.load(model_path)
+    except Exception as exc:
+        raise FraudModelError(
+            f"fraud model at {model_path} could not be read. Run `make train` to replace it."
+        ) from exc
     if not isinstance(loaded, dict):
-        raise TypeError("fraud model bundle must be a dict")
-    return loaded
+        raise FraudModelError(
+            f"fraud model at {model_path} must be a dict. Run `make train` to replace it."
+        )
+    names = loaded.get("feature_names")
+    if not isinstance(names, list) or names != list(FEATURE_NAMES):
+        raise FraudModelError(
+            f"fraud model at {model_path} does not match the feature list. "
+            "Run `make train` to replace it."
+        )
+    baseline = loaded.get("baseline")
+    if (
+        loaded.get("model") is None
+        or not isinstance(baseline, list)
+        or len(baseline) != len(FEATURE_NAMES)
+    ):
+        raise FraudModelError(
+            f"fraud model at {model_path} is missing the model or the baseline. "
+            "Run `make train` to replace it."
+        )
+    return {str(key): value for key, value in loaded.items()}
 
 
 def main() -> None:

@@ -18,7 +18,7 @@ Rules and weights live in `fraud/rules.py`: early high value `0.72`, delayed rep
 
 Explanations score the training-median baseline, then replace one feature at a time with the claim's value. The change in predicted probability is the contribution. Direction is `increases_risk`, `decreases_risk`, or `neutral`.
 
-Training is seeded. `load_bundle` retrains when the artifact is missing, fails to unpickle, or was fit on a different feature list. The holdout metrics travel with the artifact in `data/models/fraud_gbm.metrics.json`.
+Training is seeded. `make train` (`python -m claims_agents.fraud.train`) rewrites the CSVs and the joblib. `load_bundle` only reads the artifact. A missing file, a failed unpickle, or a bundle that does not match `FEATURE_NAMES` raises `FraudModelError` and leaves the data directory untouched. Scoring must not regenerate the holdout it is measured against. The holdout metrics travel with the artifact in `data/models/fraud_gbm.metrics.json`.
 
 Label noise is applied after features are sampled from the true class. Noise that is applied before sampling is not noise.
 

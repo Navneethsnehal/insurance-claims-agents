@@ -1,17 +1,20 @@
 from pathlib import Path
 
+import joblib
 import numpy as np
+import pytest
 from sklearn.ensemble import GradientBoostingClassifier
 
 from claims_agents.config import Settings
 from claims_agents.coverage.engine import decide_coverage
+from claims_agents.errors import FraudModelError
 from claims_agents.extraction.normalize import normalize_claim
 from claims_agents.extraction.parser import parse_fnol
 from claims_agents.fraud.explain import explain_contributions
 from claims_agents.fraud.features import FEATURE_NAMES, vectorize
 from claims_agents.fraud.rules import apply_rules, rule_score
 from claims_agents.fraud.score import FraudScorer, fraud_band
-from claims_agents.fraud.train import precision_at_k, synthesize, train_and_save
+from claims_agents.fraud.train import load_bundle, precision_at_k, synthesize, train_and_save
 from claims_agents.payout.estimator import estimate_payout
 from claims_agents.retrieval.corpus import load_corpus
 from claims_agents.retrieval.hybrid import HybridRetriever
@@ -279,6 +282,84 @@ def test_precision_at_k_and_explanations() -> None:
     )
     assert 0 <= scored["score"] <= 1
     assert scored["explanations"]
+
+
+def _saved_bundle(**overrides: object) -> dict[str, object]:
+    bundle: dict[str, object] = {
+        "model": object(),
+        "feature_names": list(FEATURE_NAMES),
+        "baseline": [0.0] * len(FEATURE_NAMES),
+    }
+    bundle.update(overrides)
+    return bundle
+
+
+def test_load_bundle_reads_without_writing(tmp_path: Path) -> None:
+    model_path = tmp_path / "models" / "fraud_gbm.joblib"
+    model_path.parent.mkdir()
+    joblib.dump(_saved_bundle(metrics={"roc_auc": 0.9}), model_path)
+    sentinel = tmp_path / "fraud" / "test.csv"
+    sentinel.parent.mkdir()
+    sentinel.write_text("do-not-touch\n", encoding="utf-8")
+
+    bundle = load_bundle(model_path)
+
+    assert bundle["feature_names"] == list(FEATURE_NAMES)
+    assert sentinel.read_text(encoding="utf-8") == "do-not-touch\n"
+    assert not model_path.with_suffix(".metrics.json").exists()
+    assert not (tmp_path / "fraud" / "train.csv").exists()
+
+
+def test_bad_fraud_model_is_not_retrained(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.joblib"
+    with pytest.raises(FraudModelError, match="not found"):
+        load_bundle(missing)
+    assert list(tmp_path.iterdir()) == []
+
+    corrupt = tmp_path / "corrupt.joblib"
+    corrupt.write_bytes(b"not-a-joblib")
+    with pytest.raises(FraudModelError, match="could not be read"):
+        load_bundle(corrupt)
+    assert corrupt.read_bytes() == b"not-a-joblib"
+
+    not_a_dict = tmp_path / "list.joblib"
+    joblib.dump(["nope"], not_a_dict)
+    before = not_a_dict.read_bytes()
+    with pytest.raises(FraudModelError, match="must be a dict"):
+        load_bundle(not_a_dict)
+    assert not_a_dict.read_bytes() == before
+
+    mismatched = tmp_path / "features.joblib"
+    joblib.dump(_saved_bundle(feature_names=["other"]), mismatched)
+    before = mismatched.read_bytes()
+    with pytest.raises(FraudModelError, match="feature list"):
+        load_bundle(mismatched)
+    assert mismatched.read_bytes() == before
+
+    nameless = tmp_path / "names.joblib"
+    joblib.dump(_saved_bundle(feature_names="claim_amount"), nameless)
+    with pytest.raises(FraudModelError, match="feature list"):
+        load_bundle(nameless)
+
+    no_model = tmp_path / "no-model.joblib"
+    joblib.dump(_saved_bundle(model=None), no_model)
+    with pytest.raises(FraudModelError, match="baseline"):
+        load_bundle(no_model)
+
+    short_baseline = tmp_path / "short.joblib"
+    joblib.dump(_saved_bundle(baseline=[0.0]), short_baseline)
+    with pytest.raises(FraudModelError, match="baseline"):
+        load_bundle(short_baseline)
+
+    not_a_baseline = tmp_path / "text-baseline.joblib"
+    joblib.dump(_saved_bundle(baseline="0,0"), not_a_baseline)
+    with pytest.raises(FraudModelError, match="baseline"):
+        load_bundle(not_a_baseline)
+
+    written = [path.name for path in tmp_path.iterdir()]
+    assert "train.csv" not in written
+    assert "test.csv" not in written
+    assert not any(name.endswith(".metrics.json") for name in written)
 
 
 def test_training_is_deterministic(tmp_path: Path) -> None:
