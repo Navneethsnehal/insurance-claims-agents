@@ -10,6 +10,7 @@ from claims_agents.errors import (
     ClaimStateError,
     DuplicateClaimError,
     ExtractionError,
+    FraudModelError,
     LLMConfigError,
     PolicyNotFoundError,
     StructuredOutputError,
@@ -40,6 +41,7 @@ def test_domain_errors_are_claims_errors() -> None:
         ClaimNotFoundError("id"),
         ClaimStateError("state"),
         DuplicateClaimError("dup"),
+        FraudModelError("model"),
     ]
     for exc in samples:
         assert isinstance(exc, ClaimsError)

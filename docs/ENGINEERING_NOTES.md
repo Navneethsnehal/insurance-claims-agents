@@ -20,7 +20,7 @@ These notes describe the tree as it is. Thresholds, file roles, and test names c
 | `src/claims_agents/retrieval/hybrid.py` | BM25 plus 256-d hashed token vectors, fused with RRF (`k=60`). |
 | `src/claims_agents/fraud/features.py` | Fourteen-column feature contract shared by training and scoring. |
 | `src/claims_agents/fraud/rules.py` | SIU rules. The rule score is the max weight, not a sum. |
-| `src/claims_agents/fraud/train.py` | Seeded synthetic generator, gradient boosting, `load_bundle`. |
+| `src/claims_agents/fraud/train.py` | Seeded synthetic generator and gradient boosting. `load_bundle` reads the joblib and does not train. |
 | `src/claims_agents/fraud/score.py` | Publishes `min(1, max(model, rules))` and a band. |
 | `src/claims_agents/fraud/explain.py` | One-feature ablation against the training-median vector. |
 | `src/claims_agents/payout/estimator.py` | Indemnity and reserve, half-up to the cent. Actual cash value caps an auto physical-damage loss. The reserve load cannot exceed what the form can pay. |
@@ -60,6 +60,7 @@ The ADRs match the code on these points.
 - **The default model is fake.** CI has no API key and the golden numbers do not depend on a vendor. A prompt change the fake client ignores will not move the gate. Hosted providers exist as thin adapters and are not on the CI path. See ADR 0002.
 - **Retrieval is local.** BM25 and hashed vectors are deterministic and need no network. They are lexical, not semantic embeddings. Compose starts Postgres with the pgvector image for an optional checkpointer. The decision path does not query it. See ADR 0003.
 - **Fraud score is `max(model, rules)`.** A prior SIU referral (weight 0.80) escalates even when the model is calm. Stacked weak rules do not add. Explanations are ablations, so two features that matter only together can each look neutral. The training rows are synthetic. See ADR 0004.
+- **The fraud artifact is read at startup.** `load_bundle` raises `FraudModelError` when the joblib is missing, unreadable, or not fit on `FEATURE_NAMES`. It does not rewrite `train.csv`, `test.csv`, or the metrics file. `make train` is the only writer. Covered by `test_bad_fraud_model_is_not_retrained` and `test_load_bundle_reads_without_writing`.
 - **Human review is `interrupt` inside the node.** The same function pauses and resumes. Memory checkpoints disappear when the process exits. See ADR 0005.
 - **Money fields come from the declarations.** A stated deductible on the FNOL does not change the deductible. Quotes must be substrings of the clause. See ADR 0006.
 - **Indemnity formula** is `max(0, min(basis, limit) - deductible)`, not `min(limit, max(0, basis - deductible))`. A loss above the limit pays `limit - deductible`. That is what the golden indemnities use.
@@ -148,7 +149,6 @@ The reserve cap called out below as not done was already fixed on `cursor/payout
 
 - The claim index is still process-local. With `CLAIMS_CHECKPOINTER=postgres`, a restart would keep the checkpoint and lose the index, so `get` returns 404. CI does not run that path. `enter_checkpointer` is not tested against a live server.
 - A loss type with no grant is `excluded` at confidence 0.45, so it pauses for a person, but approve still denies. The reviewer cannot turn that file into a payment. ADR 0005 says approval is not a coverage override. That is consistent for a listed exclusion and awkward for an unrecognized peril.
-- `load_bundle` retrains and rewrites `train.csv` and `test.csv` when the joblib is missing, unreadable, or fit on a different feature list (ADR 0004). A corrupt model on API startup rewrites the datasets.
 - `evals/__main__.py` (the exit-1 path) is not called by pytest; CI runs it as `make eval`.
 - The dashboard does not show `pii_findings`, and its indemnity and reserve metrics are whole dollars.
 - Bare 10-digit phone numbers are not redacted.

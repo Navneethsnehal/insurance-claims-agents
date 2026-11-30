@@ -75,7 +75,7 @@ Citations quote the clause text. If the clause was in the top-k hybrid results t
 
 ## Fraud
 
-Training is seeded (`42`), 4,000 rows, an 1,200-row holdout with seed `43`, fraud rate `0.18`, and 5% label noise applied after the features are drawn from the true class. The model is a gradient-boosting classifier (`n_estimators=120`, `learning_rate=0.06`, `max_depth=3`). About a quarter of legitimate claims are large, so amount alone does not dominate.
+Training is seeded (`42`), 4,000 rows, an 1,200-row holdout with seed `43`, fraud rate `0.18`, and 5% label noise applied after the features are drawn from the true class. The model is a gradient-boosting classifier (`n_estimators=120`, `learning_rate=0.06`, `max_depth=3`). About a quarter of legitimate claims are large, so amount alone does not dominate. Startup reads `data/models/fraud_gbm.joblib` and does not train. A missing or incompatible artifact raises `FraudModelError` instead of rewriting `data/fraud/*.csv`. `make train` is the command that regenerates them.
 
 The published score is `max(model_score, rule_score)`. Rules cover early high-value losses, delayed reporting, inconsistent statements, a prior SIU referral, a high-value loss with no police report, a low-damage file with an attorney, and a repeating provider. Explanations are one-at-a-time ablations against the training-median vector. See [ADR 0004](adr/0004-fraud-fusion-and-ablation.md).
 

@@ -31,3 +31,7 @@ class ClaimStateError(ClaimsError):
 
 class DuplicateClaimError(ClaimsError):
     """A claim id was submitted twice."""
+
+
+class FraudModelError(ClaimsError):
+    """The saved fraud model is missing or cannot be scored."""

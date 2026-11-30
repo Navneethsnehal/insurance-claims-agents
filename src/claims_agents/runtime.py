@@ -33,11 +33,7 @@ class Dependencies:
 def build_dependencies(settings: Settings | None = None) -> Dependencies:
     resolved = settings or get_settings()
     corpus = load_corpus(resolved.corpus_path)
-    bundle = load_bundle(
-        resolved.fraud_model_path,
-        resolved.fraud_train_path,
-        resolved.fraud_test_path,
-    )
+    bundle = load_bundle(resolved.fraud_model_path)
     baseline = np.asarray(bundle["baseline"], dtype=np.float64)
     return Dependencies(
         settings=resolved,
